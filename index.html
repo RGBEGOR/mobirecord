@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Запись голоса в MP3 — Чистый и громкий (без мониторинга)</title>
+<meta name="description" content="Нажми Записать — говори — Стоп — скачай MP3. Улучшение звука (срез гула/низких, де-эссер, presence, air, гейт, лимитер). На сайте НИЧЕГО не воспроизводится — вы себя не слышите." />
+<style>
+  :root{ --bg:#0b1420; --panel:#101827; --text:#f4f7fb; --muted:#b7c3d6; --accent:#49b6ff; --ok:#35d07f; --err:#ff6b6b; }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0; font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,Ubuntu; color:var(--text); background:radial-gradient(1200px 600px at 20% -10%, #142742 0%, var(--bg) 55%) fixed}
+
+  /* расширил контейнер */
+  .wrap{max-width:1220px; margin:0 auto; padding:20px}
+
+  h1{margin:12px 0 10px; font-size:clamp(22px,5vw,34px)}
+  h2{margin:0 0 8px; font-size:18px}
+  .card{background:var(--panel); border:1px solid #1b2b44; border-radius:18px; padding:16px; box-shadow:0 18px 40px rgba(0,0,0,.35)}
+  .row{display:flex; gap:12px; flex-wrap:wrap}
+  .btn{flex:1 1 200px; display:inline-flex; align-items:center; justify-content:center; gap:10px; padding:18px; font-size:20px; border-radius:16px; border:1px solid #27456a; background:#0e1a2c; color:var(--text); cursor:pointer; user-select:none}
+  .btn:active{transform:translateY(1px)}
+  .btn.rec{background:linear-gradient(180deg, #ff4d4d, #d62828); border-color:#ef6868; color:#fff}
+  .btn.ok{background:linear-gradient(180deg, #1f3b2f, #14271f); border-color:#2a5d47}
+  .btn.dis{opacity:.7; pointer-events:none}
+  .meter{height:22px; background:#0e1a2c; border:1px solid #223a5a; border-radius:12px; overflow:hidden; margin:10px 0}
+  .bar{height:100%; width:0%; background:linear-gradient(90deg, #49b6ff, #4df7c8)}
+  canvas{width:100%; height:140px; background:#0b1526; border:1px solid #223a5a; border-radius:12px}
+  .hint{color:var(--muted); font-size:14px; margin-top:8px}
+  a.download{display:inline-flex; align-items:center; gap:10px; margin-top:12px; text-decoration:none; color:var(--text); background:#0e1a2c; border:1px solid #223a5a; padding:12px 16px; border-radius:14px}
+  footer{margin-top:18px; color:var(--muted); text-align:center}
+  .grid{display:grid; grid-template-columns:1fr 1fr; gap:12px}
+  @media (max-width:620px){ .grid{grid-template-columns:1fr} }
+  .ctrl{background:#0e1a2c; border:1px solid #223a5a; border-radius:14px; padding:10px 12px}
+  .ctrl label{display:block; font-size:13px; color:var(--muted); margin-bottom:4px}
+  .ctrl input[type=range], .ctrl select{width:100%}
+
+  /* НОВОЕ: общий лэйаут 2 колонки */
+  .layout{
+    display:grid;
+    grid-template-columns: 1fr 420px;
+    gap:14px;
+    align-items:start;
+  }
+  @media (max-width:980px){
+    .layout{ grid-template-columns: 1fr; }
+  }
+  .sticky{ position:sticky; top:14px; }
+
+  /* НОВОЕ: блок сценария */
+  .scriptTop{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px}
+  .scriptActions{display:flex; gap:8px; flex-wrap:wrap}
+  .miniBtn{
+    display:inline-flex; align-items:center; justify-content:center;
+    padding:10px 12px; border-radius:12px;
+    border:1px solid #223a5a; background:#0e1a2c; color:var(--text);
+    cursor:pointer; user-select:none; font-size:14px;
+  }
+  .miniBtn:active{transform:translateY(1px)}
+  #scriptText{
+    width:100%;
+    min-height:520px;
+    resize:vertical;
+    background:#0b1526;
+    border:1px solid #223a5a;
+    border-radius:12px;
+    color:var(--text);
+    padding:12px 12px;
+    font-size:18px;
+    line-height:1.75;
+    outline:none;
+  }
+  #scriptText::placeholder{color:#7f93ad}
+
+  /* НОВОЕ: плашка для Telegram Android */
+  .tgbar{
+    position:sticky;
+    top:0;
+    z-index:9999;
+    display:none;
+    background:rgba(10,18,30,.92);
+    border-bottom:1px solid #1b2b44;
+    backdrop-filter: blur(10px);
+  }
+  .tgbar .inner{
+    max-width:1220px;
+    margin:0 auto;
+    padding:10px 16px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+  }
+  .tgbar .msg{color:var(--text); font-size:14px}
+  .tgbar .msg b{color:#ffb020}
+  .tgbar .actions{display:flex; gap:8px; flex-wrap:wrap}
+</style>
+</head>
+
+<body>
+
+<!-- НОВОЕ: Telegram Android подсказка -->
+<div id="tgBar" class="tgbar" role="note" aria-live="polite">
+  <div class="inner">
+    <div class="msg">
+      Telegram-браузер иногда не даёт микрофон/скачивание. Для записи жми <b>Открыть в Chrome</b>.
+    </div>
+    <div class="actions">
+      <button id="openChromeBtn" class="miniBtn">Открыть в Chrome</button>
+      <button id="dismissTgBtn" class="miniBtn">Скрыть</button>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <h1>Диктофон MP3 — чистый и громкий (без мониторинга)</h1>
+
+  <!-- НОВОЕ: две колонки -->
+  <div class="layout">
+    <!-- ЛЕВАЯ КОЛОНКА: твой сайт как был -->
+    <div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="row">
+          <button id="startBtn" class="btn rec">● Записать</button>
+          <button id="pauseBtn" class="btn" disabled>⏸ Пауза</button>
+          <button id="stopBtn" class="btn ok" disabled>■ Стоп</button>
+        </div>
+        <div class="meter"><div id="bar" class="bar"></div></div>
+        <canvas id="scope" height="140"></canvas>
+        <div class="hint">На сайте <b>нет мониторинга</b> — во время записи вы себя не слышите. Требуется HTTPS (или localhost). Доступ к микрофону — «Разрешить».</div>
+        <div id="out"></div>
+        <a id="dlBtn" class="download" style="display:none">⬇️ Скачать аудио</a>
+      </div>
+
+      <div class="card">
+        <div class="grid">
+          <div class="ctrl"><label>Усиление (дБ)</label><input id="gainDb" type="range" min="0" max="24" step="1" value="8"></div>
+          <div class="ctrl"><label>Фильтр гула сети</label>
+            <select id="humSel">
+              <option value="off">Выкл</option>
+              <option value="50" selected>50 Гц (Узбекистан)</option>
+              <option value="60">60 Гц</option>
+            </select>
+          </div>
+          <div class="ctrl"><label>Фильтр низких (срез 80 Гц)</label>
+            <select id="hpfSel">
+              <option value="on" selected>Включен</option>
+              <option value="off">Выключен</option>
+            </select>
+          </div>
+          <div class="ctrl"><label>Де-эссер (меньше «с/ш»), дБ</label><input id="deessDb" type="range" min="0" max="12" step="1" value="6"></div>
+          <div class="ctrl"><label>Чёткость (presence), дБ</label><input id="presenceDb" type="range" min="0" max="6" step="1" value="3"></div>
+          <div class="ctrl"><label>Air (воздух), дБ</label><input id="airDb" type="range" min="0" max="6" step="1" value="2"></div>
+          <div class="ctrl"><label>Шумовой гейт — порог (дБFS)</label><input id="gateTh" type="range" min="-60" max="-30" step="1" value="-55"></div>
+          <div class="ctrl"><label>АГЦ (автоусиление ОС)</label>
+            <select id="agcSel">
+              <option value="off" selected>Выключено</option>
+              <option value="on">Включено</option>
+            </select>
+          </div>
+        </div>
+        <div class="hint">По умолчанию: срез 80 Гц, подавление гула 50 Гц, мягкий де-эссер, лёгкий presence/air, шумовой гейт, компрессор и лимитер на −3 дБ. Мониторинг звука отключён полностью.</div>
+      </div>
+    </div>
+
+    <!-- ПРАВАЯ КОЛОНКА: НОВЫЙ блок сценария -->
+    <aside class="card sticky" aria-label="Сценарий для чтения">
+      <div class="scriptTop">
+        <h2>Сценарий</h2>
+        <div class="scriptActions">
+          <button id="scriptFsBtn" class="miniBtn" title="Полный экран">⤢</button>
+          <button id="scriptClearBtn" class="miniBtn" title="Очистить">Очистить</button>
+        </div>
+      </div>
+      <textarea id="scriptText" placeholder="Вставь сюда текст сценария. Он будет автосохраняться на этом устройстве — откроешь сайт снова и текст останется."></textarea>
+      <div class="hint">Подсказка: на телефоне удобнее крутить текст одним пальцем, а запись запускать другой рукой. Да, это спорт. 🙂</div>
+    </aside>
+  </div>
+
+  <footer>Сайт создан для учебных целей с уважением и заботой от учителя истории. 💛</footer>
+</div>
+
+<script>
+(async function ensureLame(){
+  if (window.lamejs && window.lamejs.Mp3Encoder) return;
+  const urls = [
+    'https://unpkg.com/lamejs@1.2.0/lame.min.js',
+    'https://cdn.jsdelivr.net/npm/lamejs@1.2.0/lame.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.0/lame.min.js'
+  ];
+  for (const u of urls){
+    try { await new Promise((res,rej)=>{ const s=document.createElement('script'); let done=false; const to=setTimeout(()=>{ if(done) return; done=true; s.remove(); rej(new Error('timeout')); }, 5000); s.onload=()=>{ if(done) return; done=true; clearTimeout(to); res(); }; s.onerror=()=>{ if(done) return; done=true; clearTimeout(to); rej(new Error('load error')); }; s.src=u; document.head.appendChild(s); }); if (window.lamejs && window.lamejs.Mp3Encoder) return; } catch(e){}
+  }
+  console.warn('Не удалось загрузить LameJS с CDN — MP3 может не работать, будет WAV.');
+})();
+</script>
+
+<script>
+(()=>{
+  const $ = s=>document.querySelector(s);
+  const startBtn=$('#startBtn'), stopBtn=$('#stopBtn'), pauseBtn=$('#pauseBtn');
+  const bar=$('#bar'), scope=$('#scope'), ctx2d=scope.getContext('2d');
+  const out=$('#out'), dlBtn=$('#dlBtn');
+  const gainDbEl=$('#gainDb'), humSel=$('#humSel'), hpfSel=$('#hpfSel');
+  const deessDbEl=$('#deessDb'), presenceDbEl=$('#presenceDb'), airDbEl=$('#airDb');
+  const gateThEl=$('#gateTh'), agcSel=$('#agcSel');
+
+  let ac, stream, src, preGain, hpf, humNotch1, humNotch2, presenceEQ, deEssEQ, airEQ, comp, limiter, analyser, proc, silentGain, zeroGainOut;
+  let running=false, paused=false, startTs=0, pauseAcc=0, pauseStart=0;
+  const recBuffers=[]; const TARGET_SR=44100; let gateEnv=1.0;
+
+  function ui(state){ if(state==='rec'){ startBtn.disabled=true; stopBtn.disabled=false; pauseBtn.disabled=false; pauseBtn.textContent='⏸ Пауза'; } else { startBtn.disabled=false; stopBtn.disabled=true; pauseBtn.disabled=true; } }
+
+  function draw(){ if(!analyser){ requestAnimationFrame(draw); return; } const len=1024; const data=new Uint8Array(len); analyser.getByteTimeDomainData(data); let peak=0; for(let i=0;i<len;i++){ const v=(data[i]-128)/128; const a=Math.abs(v); if(a>peak) peak=a; } bar.style.width = Math.min(100, Math.round(peak*100)) + '%'; const w=scope.width=scope.clientWidth, h=scope.height=scope.clientHeight; ctx2d.clearRect(0,0,w,h); ctx2d.strokeStyle='#49b6ff'; ctx2d.lineWidth=2; ctx2d.beginPath(); for(let x=0;x<w;x++){ const idx=(x/w*len)|0; const y=(data[idx]/255)*h; if(x===0) ctx2d.moveTo(x,y); else ctx2d.lineTo(x,y);} ctx2d.stroke(); requestAnimationFrame(draw); }
+
+  async function prepare(){
+    if(ac) return;
+    ac = new (window.AudioContext||window.webkitAudioContext)();
+    const wantAGC = agcSel.value==='on';
+    try{ stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1, sampleRate:{ideal:48000}, sampleSize:16, echoCancellation:true, noiseSuppression:true, autoGainControl: wantAGC}}); }
+    catch(e){ alert('Нет доступа к микрофону. Откройте по HTTPS и разрешите доступ.'); throw e; }
+
+    src = ac.createMediaStreamSource(stream);
+    preGain = ac.createGain();
+    hpf = ac.createBiquadFilter(); hpf.type='highpass';
+    humNotch1 = ac.createBiquadFilter(); humNotch1.type='notch'; humNotch1.Q.value=20;
+    humNotch2 = ac.createBiquadFilter(); humNotch2.type='notch'; humNotch2.Q.value=20;
+    presenceEQ = ac.createBiquadFilter(); presenceEQ.type='peaking'; presenceEQ.frequency.value=3500; presenceEQ.Q.value=1.0;
+    deEssEQ = ac.createBiquadFilter(); deEssEQ.type='peaking'; deEssEQ.frequency.value=6500; deEssEQ.Q.value=2.0;
+    airEQ = ac.createBiquadFilter(); airEQ.type='highshelf'; airEQ.frequency.value=10000;
+
+    const compNode = ac.createDynamicsCompressor();
+    compNode.threshold.value=-20; compNode.knee.value=18; compNode.ratio.value=2.5; compNode.attack.value=0.01; compNode.release.value=0.25; comp=compNode;
+
+    const limitNode = ac.createDynamicsCompressor();
+    limitNode.threshold.value=-3; limitNode.knee.value=0; limitNode.ratio.value=12; limitNode.attack.value=0.003; limitNode.release.value=0.12; limiter=limitNode;
+
+    analyser = ac.createAnalyser(); analyser.fftSize=2048;
+
+    proc = ac.createScriptProcessor(4096,1,1);
+    proc.onaudioprocess = ev => {
+      const input = ev.inputBuffer.getChannelData(0);
+      const outbuf = ev.outputBuffer.getChannelData(0);
+      let rms=0; for(let i=0;i<input.length;i++){ const v=input[i]; rms += v*v; }
+      rms = Math.sqrt(rms/input.length); const db = 20*Math.log10(rms+1e-8);
+      const th = parseFloat(gateThEl.value||'-55'); const target = (db < th) ? 0.05 : 1.0; const smooth = db < th ? 0.08 : 0.02; gateEnv += (target - gateEnv) * smooth;
+      for(let i=0;i<input.length;i++){ outbuf[i] = input[i] * gateEnv; }
+      if(running && !paused){ recBuffers.push(new Float32Array(outbuf)); }
+    };
+
+    src.connect(hpf);
+    hpf.connect(humNotch1);
+    humNotch1.connect(humNotch2);
+    humNotch2.connect(preGain);
+    preGain.connect(presenceEQ);
+    presenceEQ.connect(deEssEQ);
+    deEssEQ.connect(airEQ);
+    airEQ.connect(comp);
+    comp.connect(limiter);
+
+    limiter.connect(proc);         // в запись
+    limiter.connect(analyser);     // визуализация
+    silentGain = ac.createGain();  // тихий выход основной ветки
+    silentGain.gain.value = 0; limiter.connect(silentGain); silentGain.connect(ac.destination);
+
+    zeroGainOut = ac.createGain(); zeroGainOut.gain.value = 0; proc.connect(zeroGainOut); zeroGainOut.connect(ac.destination);
+
+    applyControls();
+    draw();
+  }
+
+  function applyControls(){
+    preGain.gain.value = Math.pow(10, (parseInt(gainDbEl.value||'8',10))/20);
+    hpf.frequency.value = (hpfSel.value==='on') ? 80 : 10;
+    const hum = humSel.value; if(hum==='50'){ humNotch1.frequency.value=50; humNotch2.frequency.value=100; } else if(hum==='60'){ humNotch1.frequency.value=60; humNotch2.frequency.value=120; } else { humNotch1.frequency.value=5; humNotch2.frequency.value=10; }
+    presenceEQ.gain.value = parseFloat(presenceDbEl.value||'3');
+    airEQ.gain.value = parseFloat(airDbEl.value||'2');
+    deEssEQ.gain.value = -parseFloat(deessDbEl.value||'6');
+  }
+
+  function mergeFloat32(chunks){ let len=0; chunks.forEach(c=>len+=c.length); const out=new Float32Array(len); let off=0; for(const c of chunks){ out.set(c,off); off+=c.length; } return out; }
+  function floatTo16(f32){ const out=new Int16Array(f32.length); for(let i=0;i<f32.length;i++){ let s=Math.max(-1, Math.min(1, f32[i])); out[i] = s<0 ? s*0x8000 : s*0x7fff; } return out; }
+
+  async function resampleTo441(f32, srcRate){ if(srcRate===TARGET_SR) return f32; try{ const frames=Math.ceil(f32.length*TARGET_SR/srcRate); const off=new OfflineAudioContext(1, frames, TARGET_SR); const buf=off.createBuffer(1,f32.length,srcRate); buf.copyToChannel(f32,0); const bs=off.createBufferSource(); bs.buffer=buf; bs.connect(off.destination); bs.start(); const rendered=await off.startRendering(); return rendered.getChannelData(0); }catch(e){ const ratio=srcRate/TARGET_SR; const out=new Float32Array(Math.floor(f32.length/ratio)); for(let i=0;i<out.length;i++){ const idx=i*ratio; const i0=idx|0, i1=Math.min(f32.length-1,i0+1); const t=idx-i0; out[i]=f32[i0]*(1-t)+f32[i1]*t; } return out; } }
+
+  function encodeWAV(pcm16, sr){ const NC=1,BPS=2,BA=NC*BPS,BR=sr*BA,DS=pcm16.length*BPS; const buf=new ArrayBuffer(44+DS); const v=new DataView(buf); ws(v,0,'RIFF'); v.setUint32(4,36+DS,true); ws(v,8,'WAVE'); ws(v,12,'fmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,NC,true); v.setUint32(24,sr,true); v.setUint32(28,BR,true); v.setUint16(32,BA,true); v.setUint16(34,16,true); ws(v,36,'data'); v.setUint32(40,DS,true); let off=44; for(let i=0;i<pcm16.length;i++,off+=2) v.setInt16(off, pcm16[i], true); return buf; }
+  function ws(v,o,s){ for(let i=0;i<s.length;i++) v.setUint8(o+i, s.charCodeAt(i)); }
+  function saveBlob(blob, name){ const url=URL.createObjectURL(blob); const a=dlBtn; a.href=url; a.download=name; a.style.display='inline-flex'; a.textContent=`⬇️ Скачать аудио (${name})`; a.focus(); }
+  function ts(){ return new Date().toISOString().replace(/[:T]/g,'-').slice(0,19); }
+
+  startBtn.addEventListener('click', async ()=>{ await prepare(); if(ac.state==='suspended') await ac.resume(); recBuffers.length=0; running=true; paused=false; pauseAcc=0; startTs=performance.now(); ui('rec'); dlBtn.style.display='none'; out.innerHTML=''; });
+  pauseBtn.addEventListener('click', ()=>{ if(!running) return; if(!paused){ paused=true; pauseStart=performance.now(); pauseBtn.textContent='▶️ Продолжить'; } else { paused=false; pauseAcc += performance.now()-pauseStart; pauseBtn.textContent='⏸ Пауза'; } });
+  stopBtn.addEventListener('click', async ()=>{ if(!running) return; running=false; ui('idle'); try{ if(!window.lamejs||!window.lamejs.Mp3Encoder) throw new Error('LameJS not available'); const merged=mergeFloat32(recBuffers); const pcm441=await resampleTo441(merged, ac.sampleRate); const pcm16=floatTo16(pcm441); const kbps=192; const enc=new lamejs.Mp3Encoder(1, TARGET_SR, kbps); const SPF=1152; const parts=[]; for(let i=0;i<pcm16.length;i+=SPF){ const chunk=pcm16.subarray(i,i+SPF); const buf=enc.encodeBuffer(chunk); if(buf.length) parts.push(new Int8Array(buf)); } const end=enc.flush(); if(end.length) parts.push(new Int8Array(end)); let total=0; parts.forEach(p=>total+=p.length); const mp3=new Uint8Array(total); let off=0; for(const p of parts){ mp3.set(p,off); off+=p.length; } const blob=new Blob([mp3.buffer],{type:'audio/mpeg'}); const name=`Voice_${ts()}_192kbps.mp3`; showPlayback(blob); saveBlob(blob,name); }catch(err){ console.warn('MP3 encode failed, fallback WAV', err); const merged=mergeFloat32(recBuffers); const pcm441=await resampleTo441(merged, ac.sampleRate); const pcm16=floatTo16(pcm441); const wav=encodeWAV(pcm16, TARGET_SR); const blob=new Blob([wav],{type:'audio/wav'}); const name=`Voice_${ts()}.wav`; showPlayback(blob); saveBlob(blob,name); const warn=document.createElement('div'); warn.className='hint'; warn.style.color='#ffb020'; warn.textContent='Не удалось создать MP3 — скачайте WAV (без потерь). Если нужен MP3 — проверьте, что сеть не блокирует CDN (unpkg/jsDelivr/cdnjs).'; out.appendChild(warn); } });
+
+  function showPlayback(blob){ const url=URL.createObjectURL(blob); const audio=document.createElement('audio'); audio.controls=true; audio.src=url; audio.style.width='100%'; out.innerHTML=''; out.appendChild(audio); }
+
+  [gainDbEl, humSel, hpfSel, deessDbEl, presenceDbEl, airDbEl].forEach(el=> el.addEventListener('input', applyControls));
+  agcSel.addEventListener('change', ()=>{ if(ac){ alert('Настройка АГЦ изменится со следующего запуска записи. Нажмите Стоп и Записать.'); } });
+
+  (async ()=>{ try{ await navigator.mediaDevices.getUserMedia({audio:true}); }catch(e){} })();
+})();
+</script>
+
+<!-- НОВОЕ: сценарий + Telegram Android “в Chrome” -->
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+
+  // --- СЦЕНАРИЙ (только боковой блок) ---
+  const LS_SCRIPT = 'voice-script:v1';
+  const scriptText = $('#scriptText');
+  const clearBtn = $('#scriptClearBtn');
+  const fsBtn = $('#scriptFsBtn');
+
+  if (scriptText) {
+    try { scriptText.value = localStorage.getItem(LS_SCRIPT) || ''; } catch(e){}
+    let t=null;
+    scriptText.addEventListener('input', () => {
+      clearTimeout(t);
+      t = setTimeout(() => { try { localStorage.setItem(LS_SCRIPT, scriptText.value); } catch(e){} }, 120);
+    });
+  }
+  if (clearBtn && scriptText) {
+    clearBtn.addEventListener('click', () => {
+      scriptText.value = '';
+      try { localStorage.removeItem(LS_SCRIPT); } catch(e){}
+      scriptText.focus();
+    });
+  }
+  if (fsBtn) {
+    fsBtn.addEventListener('click', async () => {
+      const el = scriptText ? scriptText.closest('.card') : null;
+      if (!el) return;
+      try{
+        if (!document.fullscreenElement) await el.requestFullscreen();
+        else await document.exitFullscreen();
+      }catch(e){}
+    });
+  }
+
+  // --- TELEGRAM ANDROID: кнопка “Открыть в Chrome” ---
+  const ua = navigator.userAgent || '';
+  const isAndroid = /Android/i.test(ua);
+  const isTelegram = /Telegram/i.test(ua) || !!window.TelegramWebview;
+
+  const tgBar = $('#tgBar');
+  const openChromeBtn = $('#openChromeBtn');
+  const dismissTgBtn = $('#dismissTgBtn');
+
+  function buildChromeIntent(urlStr){
+    const u = new URL(urlStr);
+    const noScheme = u.host + u.pathname + u.search; // hash не тащим, чтобы не ломать #Intent
+    const scheme = u.protocol.replace(':','') || 'https';
+    return `intent://${noScheme}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(urlStr)};end`;
+  }
+
+  if (tgBar && isAndroid && isTelegram) {
+    tgBar.style.display = 'block';
+
+    openChromeBtn?.addEventListener('click', () => {
+      // если страница не https — всё равно микрофон не дастся, поэтому сразу говорим правду
+      if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+        alert('Нужен HTTPS (или localhost), иначе микрофон в браузере не заработает.');
+        return;
+      }
+      const intentUrl = buildChromeIntent(location.href);
+      location.href = intentUrl;
+    });
+
+    dismissTgBtn?.addEventListener('click', () => {
+      tgBar.style.display = 'none';
+    });
+  }
+})();
+</script>
+
+</body>
+</html>
